@@ -12,6 +12,35 @@ using System.Runtime.InteropServices;
 
 namespace DInvokeResolver.DInvoke.DynamicInvoke
 {
+    // Minimal bootstrap structures for PEB traversal without calling any NT APIs
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BOOTSTRAP_UNICODE_STRING
+    {
+        public ushort Length;
+        public ushort MaximumLength;
+        public IntPtr Buffer;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BOOTSTRAP_LIST_ENTRY
+    {
+        public IntPtr Flink;
+        public IntPtr Blink;
+    }
+
+    [StructLayout(LayoutKind.Sequential)]
+    internal struct BOOTSTRAP_LDR_DATA_TABLE_ENTRY
+    {
+        public BOOTSTRAP_LIST_ENTRY InLoadOrderLinks;
+        public BOOTSTRAP_LIST_ENTRY InMemoryOrderLinks;
+        public BOOTSTRAP_LIST_ENTRY InInitializationOrderLinks;
+        public IntPtr DllBase;
+        public IntPtr EntryPoint;
+        public uint SizeOfImage;
+        public BOOTSTRAP_UNICODE_STRING FullDllName;
+        public BOOTSTRAP_UNICODE_STRING BaseDllName;
+    }
+
     /// <summary>
     /// Generic is a class for dynamically invoking arbitrary API calls from memory or disk. DynamicInvoke avoids suspicious
     /// P/Invoke signatures, imports, and IAT entries by loading modules and invoking their functions at runtime.
@@ -155,25 +184,100 @@ namespace DInvokeResolver.DInvoke.DynamicInvoke
             return GetExportAddress(hModule, FunctionHash, Key, ResolveForwards: ResolveForwards);
         }
 
+        private static IntPtr _cachedNtdllBase = IntPtr.Zero;
+        private static readonly object _bootstrapLock = new object();
+
+        // x64 shellcode: mov rax, gs:[0x60]; ret — reads PEB pointer directly from TEB
+        // This avoids any DllImport/P/Invoke and works without ntdll being resolved first
+        private static readonly byte[] _readPebStub = { 0x65, 0x48, 0x8B, 0x04, 0x25, 0x60, 0x00, 0x00, 0x00, 0xC3 };
+
+        [UnmanagedFunctionPointer(CallingConvention.StdCall)]
+        private delegate IntPtr ReadPebDelegate();
+
         /// <summary>
-        /// Helper for getting the base address of a module loaded by the current process. This base
-        /// address could be passed to GetProcAddress/LdrGetProcedureAddress or it could be used for
-        /// manual export parsing. This function uses the .NET System.Diagnostics.Process class.
+        /// Read PEB pointer directly from GS segment register via a tiny code stub.
+        /// No DllImport needed — avoids IAT entries and the NtCurrentTeb export issue.
         /// </summary>
-        /// <author>Ruben Boonen (@FuzzySec)</author>
-        /// <param name="DLLName">The name of the DLL (e.g. "ntdll.dll").</param>
-        /// <returns>IntPtr base address of the loaded module or IntPtr.Zero if the module is not found.</returns>
+        private static IntPtr ReadPeb()
+        {
+            // Allocate executable memory, write stub, call it
+            IntPtr pStub = Marshal.AllocHGlobal(_readPebStub.Length);
+            Marshal.Copy(_readPebStub, 0, pStub, _readPebStub.Length);
+            // VirtualProtect to make executable — use kernel32 since it's always loaded by CLR
+            uint oldProtect;
+            VirtualProtect(pStub, (UIntPtr)_readPebStub.Length, 0x40 /* PAGE_EXECUTE_READWRITE */, out oldProtect);
+            var func = (ReadPebDelegate)Marshal.GetDelegateForFunctionPointer(pStub, typeof(ReadPebDelegate));
+            IntPtr pPeb = func();
+            Marshal.FreeHGlobal(pStub);
+            return pPeb;
+        }
+
+        // kernel32!VirtualProtect is always available — CLR itself imports it
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool VirtualProtect(IntPtr lpAddress, UIntPtr dwSize, uint flNewProtect, out uint lpflOldProtect);
+
+        /// <summary>
+        /// Bootstrap method to find ntdll base address without calling any NT APIs.
+        /// Reads PEB directly from GS segment, then walks PEB->Ldr->InLoadOrderModuleList.
+        /// </summary>
+        private static IntPtr BootstrapGetNtdllBase()
+        {
+            if (_cachedNtdllBase != IntPtr.Zero)
+                return _cachedNtdllBase;
+
+            lock (_bootstrapLock)
+            {
+                if (_cachedNtdllBase != IntPtr.Zero)
+                    return _cachedNtdllBase;
+
+                IntPtr pPeb = ReadPeb();
+                // PEB+0x18 = Ldr (PEB_LDR_DATA pointer)
+                IntPtr pLdr = Marshal.ReadIntPtr(pPeb, 0x18);
+                // PEB_LDR_DATA+0x10 = InLoadOrderModuleList (LIST_ENTRY)
+                IntPtr pListHead = (IntPtr)((long)pLdr + 0x10);
+                IntPtr pFlink = Marshal.ReadIntPtr(pListHead);
+
+                // Walk the InLoadOrderModuleList
+                IntPtr pCurrent = pFlink;
+                while (pCurrent != pListHead)
+                {
+                    BOOTSTRAP_LDR_DATA_TABLE_ENTRY entry = (BOOTSTRAP_LDR_DATA_TABLE_ENTRY)Marshal.PtrToStructure(
+                        pCurrent, typeof(BOOTSTRAP_LDR_DATA_TABLE_ENTRY));
+
+                    if (entry.DllBase != IntPtr.Zero && entry.FullDllName.Buffer != IntPtr.Zero)
+                    {
+                        string dllName = Marshal.PtrToStringUni(entry.FullDllName.Buffer);
+                        if (dllName != null && dllName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase))
+                        {
+                            _cachedNtdllBase = entry.DllBase;
+                            return _cachedNtdllBase;
+                        }
+                    }
+                    pCurrent = entry.InLoadOrderLinks.Flink;
+                }
+
+                return IntPtr.Zero;
+            }
+        }
+
+        /// <summary>
+        /// PEB-first module resolution. Uses TEB->PEB->Ldr bootstrap for ntdll,
+        /// then normal PEB traversal (via NtQueryInformationProcess) for all other modules.
+        /// </summary>
         public static IntPtr GetLoadedModuleAddress(string DLLName)
         {
-            ProcessModuleCollection ProcModules = Process.GetCurrentProcess().Modules;
-            foreach (ProcessModule Mod in ProcModules)
+            // Special bootstrap path for ntdll to break circular dependency
+            if (DLLName.EndsWith("ntdll.dll", StringComparison.OrdinalIgnoreCase) ||
+                DLLName.Equals("ntdll", StringComparison.OrdinalIgnoreCase) ||
+                DLLName.Equals("ntdll.dll", StringComparison.OrdinalIgnoreCase))
             {
-                if (Mod.FileName.ToLower().EndsWith(DLLName.ToLower()))
-                {
-                    return Mod.BaseAddress;
-                }
+                IntPtr ntdllBase = BootstrapGetNtdllBase();
+                if (ntdllBase != IntPtr.Zero)
+                    return ntdllBase;
             }
-            return IntPtr.Zero;
+
+            // For all modules (including ntdll fallback), use full PEB traversal
+            return GetPebLdrModuleEntry(DLLName);
         }
 
         /// <summary>

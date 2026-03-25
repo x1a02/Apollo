@@ -8,6 +8,10 @@ weight = 25
 
 New API resolvers must be a new .NET 4.0 Class library project under the Apollo solution. This new project should have a new class that follows the naming schema of `XxxxResolver` and inherits from the `IWin32ApiResolver` interface.
 
+{{% notice info %}}
+As of the current version, `DInvokeResolver` is the **sole** API resolver. `SimpleResolver` (P/Invoke-based `LoadLibraryA`+`GetProcAddress`) has been removed due to its poor OPSEC characteristics (IAT entries, easily signatured P/Invoke declarations). If you need to add a new resolver, follow the pattern below but ensure it provides equivalent or better OPSEC properties than DInvoke.
+{{% /notice %}}
+
 ### IWin32ApiResolver
 
 The `IWin32ApiResolver` must implement three functions (though only one of which is currently leveraged in the Apollo code base).
@@ -45,6 +49,17 @@ Then, using the resolver, you could do something like the following:
 
 Now, the variable `pCloseHandle` is a .NET function representing the `CloseHandle` native Win32 API call.
 
+### ISyscallResolver (for Nt functions)
+
+For Nt/Zw functions, Apollo provides a separate `ISyscallResolver` interface (implemented by `SyscallService`). This should be used instead of `IWin32ApiResolver` for any ntdll function where you want to bypass userland hooks:
+
+```csharp
+ISyscallResolver syscall = _agent.GetApi().GetSyscallResolver();
+var ntAlloc = syscall.GetSyscall<SyscallDelegates.NtAllocateVirtualMemory>("NtAllocateVirtualMemory");
+```
+
+Predefined delegate types are in `ApolloInterop/Types/SyscallDelegates.cs`. If you need a new Nt function delegate, add it there so all projects can reuse it.
+
 {{% notice info %}}
-The implementation of GetLibraryFunction is truly only important in its first iteration where you specify the cleartext function name. The GetLibraryFunction overloads that use ordinals and function hashes exist as the DInvoke resolver leverages these parameters. If you choose not to implement them and simply raise an error, the agent will still function at this current junction (1/29/2022)
+The implementation of GetLibraryFunction is truly only important in its first iteration where you specify the cleartext function name. The GetLibraryFunction overloads that use ordinals and function hashes exist as the DInvoke resolver leverages these parameters. If you choose not to implement them and simply raise an error, the agent will still function at this current junction.
 {{% /notice %}}

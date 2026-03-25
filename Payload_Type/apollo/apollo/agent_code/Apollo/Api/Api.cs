@@ -5,15 +5,21 @@ using PlaintextCryptography;
 using PSKCryptography;
 using ApolloInterop.Serializers;
 using ApolloInterop.Classes.Api;
-using SimpleResolver;
 namespace Apollo.Api
 {
     public class Api : IApi
     {
         private IWin32ApiResolver _win32ApiResolver;
+        private ISyscallResolver _syscallResolver;
         public Api()
         {
-            _win32ApiResolver = new GetProcResolver();
+            _win32ApiResolver = new DInvokeResolver.DInvokeResolver();
+            _syscallResolver = new SyscallService.SyscallService(_win32ApiResolver);
+        }
+
+        public ISyscallResolver GetSyscallResolver()
+        {
+            return _syscallResolver;
         }
         
 

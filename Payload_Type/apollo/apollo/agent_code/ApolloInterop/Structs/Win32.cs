@@ -84,5 +84,52 @@ namespace ApolloInterop.Structs
             public IntPtr sacl;
             public IntPtr dacl;
         }
+
+        // PEB structures for x64 (minimal, for module enumeration)
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LIST_ENTRY
+        {
+            public IntPtr Flink;
+            public IntPtr Blink;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct UNICODE_STRING
+        {
+            public ushort Length;
+            public ushort MaximumLength;
+            public IntPtr Buffer;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct PEB_LDR_DATA
+        {
+            public uint Length;
+            public bool Initialized;
+            public IntPtr SsHandle;
+            public LIST_ENTRY InLoadOrderModuleList;
+            public LIST_ENTRY InMemoryOrderModuleList;
+            public LIST_ENTRY InInitializationOrderModuleList;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct LDR_DATA_TABLE_ENTRY
+        {
+            public LIST_ENTRY InLoadOrderLinks;
+            public LIST_ENTRY InMemoryOrderLinks;
+            public LIST_ENTRY InInitializationOrderLinks;
+            public IntPtr DllBase;
+            public IntPtr EntryPoint;
+            public uint SizeOfImage;
+            public UNICODE_STRING FullDllName;
+            public UNICODE_STRING BaseDllName;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        public struct IO_STATUS_BLOCK
+        {
+            public IntPtr Status;
+            public IntPtr Information;
+        }
     }
 }

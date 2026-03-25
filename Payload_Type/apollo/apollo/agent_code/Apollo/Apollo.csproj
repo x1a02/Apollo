@@ -27,7 +27,7 @@
     <ProjectReference Include="..\PlaintextCrypto\PlaintextCryptography.csproj" />
     <ProjectReference Include="..\Process\Process.csproj" />
     <ProjectReference Include="..\PSKCrypto\PSKCryptography.csproj" />
-    <ProjectReference Include="..\SimpleResolver\SimpleResolver.csproj" />
+    <ProjectReference Include="..\SyscallService\SyscallService.csproj" />
     <ProjectReference Include="..\Tasks\Tasks.csproj" />
     <ProjectReference Include="..\TcpProfile\TcpProfile.csproj" />
     <ProjectReference Include="..\WebsocketProfile\WebsocketProfile.csproj" />

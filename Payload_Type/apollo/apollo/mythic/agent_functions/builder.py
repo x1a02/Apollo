@@ -302,7 +302,7 @@ NOTE: v2.3.2+ has a different bof loader than 2.3.1 and are incompatible since t
         # resp.status = BuildStatus.Success
         # return resp
         #end debugging
-        defines_commands_upper = ["#define EXIT"]
+        defines_commands_upper = ["#define EXIT", "#define ETW_PATCH", "#define UNHOOK_NTDLL"]
         if self.get_parameter('debug'):
             possibleCommands = await SendMythicRPCCommandSearch(MythicRPCCommandSearchMessage(
                 SearchPayloadTypeName="apollo",

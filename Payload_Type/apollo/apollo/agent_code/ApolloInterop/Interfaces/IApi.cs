@@ -10,12 +10,14 @@ namespace ApolloInterop.Interfaces
         T GetLibraryFunction<T>(Library library, short ordinal, bool canLoadFromDisk = true, bool resolveForwards = true) where T : Delegate;
         T GetLibraryFunction<T>(Library library, string functionHash, long key, bool canLoadFromDisk=true, bool resolveForwards = true) where T : Delegate;
 
+        ISyscallResolver GetSyscallResolver();
+
         string NewUUID();
 
         RSAKeyGenerator NewRSAKeyPair(int szKey);
 
         // Maybe other formats in the future?
         ICryptographySerializer NewEncryptedJsonSerializer(string uuid, Type cryptoType, string key = "");
-        
+
     }
 }
